@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Attendance Check-In</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- MediaPipe FaceMesh & Camera Utils -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="bg-slate-800 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl">
+    
+    <div class="flex justify-between items-center mb-4">
+      <div>
+        <h1 class="text-xl font-bold text-white">Classroom Check-In</h1>
+        <p class="text-xs text-slate-400">Verified QR Scan, Geofence & Liveness</p>
+      </div>
+      <div class="space-x-3 text-xs">
+        <a href="/register" class="text-indigo-400 hover:underline">Register</a>
+        <a href="/dashboard" class="text-slate-400 hover:text-white">Dashboard</a>
+      </div>
+    </div>
+
+    <!-- QR Scan Gatekeeper (If opened without scanning QR) -->
+    <div id="unauthorizedBox" class="hidden p-5 bg-rose-950/70 border border-rose-800 rounded-xl text-center space-y-2">
+      <div class="text-3xl">🚫</div>
+      <h2 class="font-bold text-rose-300 text-sm">Direct Access Blocked</h2>
+      <p class="text-xs text-slate-300">You must scan the live QR code displayed on the classroom projector screen with your phone camera to check in.</p>
+    </div>
+
+    <!-- Main Verification Interface (Activated via QR scan) -->
+    <div id="checkinContent" class="space-y-3">
+      <!-- Active Class Banner -->
+      <div class="p-3 bg-slate-900 border border-slate-700 rounded-xl text-xs flex justify-between items-center">
+        <span class="text-slate-400">Lecture:</span>
+        <span id="sessionName" class="font-bold text-amber-400">Loading lecture info...</span>
+      </div>
+
+      <div>
+        <label class="block text-xs uppercase tracking-wider text-slate-400 mb-1">Roll Number</label>
+        <input type="text" id="rollNo" placeholder="e.g. 24MCA01" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-indigo-500 font-mono text-sm">
+      </div>
+
+      <!-- Realtime Biometric HUD -->
+      <div class="bg-slate-900 border border-slate-700 p-3 rounded-xl space-y-2 text-xs">
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">QR Session Token:</span>
+          <span class="font-mono font-bold text-emerald-400">✓ Verified Live Scan</span>
+        </div>
+
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">Biometric Liveness:</span>
+          <span id="livenessBadge" class="font-bold px-2 py-0.5 rounded text-amber-400 bg-amber-950/60 border border-amber-800/80">
+            Please Blink Once
+          </span>
+        </div>
+
+        <div class="flex justify-between items-center text-slate-500 font-mono text-[11px] pt-1 border-t border-slate-800">
+          <span>Live Eye Ratio (EAR):</span>
+          <span id="earVal">0.00</span>
+        </div>
+      </div>
+
+      <!-- Selfie Camera Viewport -->
+      <div class="relative rounded-xl overflow-hidden bg-black aspect-video border border-slate-700">
+        <video id="video" autoplay playsinline class="w-full h-full object-cover transform -scale-x-100"></video>
+        <canvas id="canvas" class="hidden"></canvas>
+        <div id="cameraAlert" class="hidden absolute inset-0 bg-rose-950/80 backdrop-blur-sm flex items-center justify-center p-4 text-center text-rose-300 font-bold text-xs"></div>
+      </div>
+
+      <!-- Submit Button -->
+      <button id="checkinBtn" disabled onclick="handleCheckIn()" class="w-full bg-slate-700 text-slate-400 font-medium py-2.5 rounded-lg transition duration-200 shadow-md cursor-not-allowed">
+        Blink Naturally to Unlock
+      </button>
+
+      <div id="statusBox" class="hidden p-3 rounded-lg text-sm text-center font-medium"></div>
+    </div>
+
+  </div>
+
+  <script>
+    // 1. Read QR URL Query Parameters
+    const urlParams = new URLSearchParams(window.location.search);
+    const scannedToken = urlParams.get('token');
+    const scannedSessionId = urlParams.get('session_id');
+
+    const unauthorizedBox = document.getElementById('unauthorizedBox');
+    const checkinContent = document.getElementById('checkinContent');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const earVal = document.getElementById('earVal');
+    const livenessBadge = document.getElementById('livenessBadge');
+    const cameraAlert = document.getElementById('cameraAlert');
+    const checkinBtn = document.getElementById('checkinBtn');
+    const statusBox = document.getElementById('statusBox');
+
+    let userCoords = null;
+    let livenessPassed = false;
+    let isEyeClosed = false;
+
+    // Enforce QR scan gatekeeper
+    if (!scannedToken || !scannedSessionId) {
+      unauthorizedBox.classList.remove('hidden');
+      checkinContent.classList.add('hidden');
+    } else {
+      unauthorizedBox.classList.add('hidden');
+      checkinContent.classList.remove('hidden');
+      initCheckinProcess();
+    }
+
+    async function initCheckinProcess() {
+      // Fetch GPS
+      if ("geolocation" in navigator) {
+        navigator.geolocation.getCurrentPosition(
+          pos => { userCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude }; },
+          err => console.warn("GPS access warning: " + err.message),
+          { enableHighAccuracy: true }
+        );
+      }
+
+      // Fetch active lecture details
+      try {
+        const res = await fetch('/api/sessions/active');
+        const data = await res.json();
+        const el = document.getElementById('sessionName');
+        if (data.active) {
+          el.innerText = `${data.session.subject_name} (${data.session.subject_code})`;
+          el.className = "font-bold text-emerald-400";
+        } else {
+          el.innerText = "Session expired or closed";
+          el.className = "font-bold text-rose-400";
+        }
+      } catch (e) {
+        console.error(e);
+      }
+
+      startFaceMesh();
+    }
+
+    // EAR calculation for human blink detection
+    function dist(p1, p2) {
+      return Math.hypot(p1.x - p2.x, p1.y - p2.y);
+    }
+
+    function calculateEAR(landmarks, indices) {
+      const p1 = landmarks[indices[0]];
+      const p2 = landmarks[indices[1]];
+      const p3 = landmarks[indices[2]];
+      const p4 = landmarks[indices[3]];
+      const p5 = landmarks[indices[4]];
+      const p6 = landmarks[indices[5]];
+      const v1 = dist(p2, p6);
+      const v2 = dist(p3, p5);
+      const h = dist(p1, p4);
+      return h === 0 ? 0.0 : (v1 + v2) / (2.0 * h);
+    }
+
+    function startFaceMesh() {
+      const faceMesh = new FaceMesh({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+      });
+
+      faceMesh.setOptions({
+        maxNumFaces: 2,
+        refineLandmarks: true,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+
+      faceMesh.onResults(onFaceMeshResults);
+
+      const camera = new Camera(video, {
+        onFrame: async () => {
+          await faceMesh.send({ image: video });
+        },
+        width: 640,
+        height: 480
+      });
+      camera.start();
+    }
+
+    function onFaceMeshResults(results) {
+      const numFaces = results.multiFaceLandmarks ? results.multiFaceLandmarks.length : 0;
+
+      if (numFaces > 1) {
+        cameraAlert.innerText = `⚠️ SECURITY VIOLATION: ${numFaces} FACES DETECTED. Only 1 student permitted!`;
+        cameraAlert.classList.remove('hidden');
+        livenessPassed = false;
+        checkinBtn.disabled = true;
+        checkinBtn.className = "w-full bg-slate-700 text-slate-400 font-medium py-2.5 rounded-lg shadow-md cursor-not-allowed";
+        checkinBtn.innerText = "Blink Naturally to Unlock";
+        return;
+      }
+
+      cameraAlert.classList.add('hidden');
+
+      if (numFaces === 1) {
+        const lm = results.multiFaceLandmarks[0];
+        const leftEAR = calculateEAR(lm, [33, 160, 158, 133, 153, 144]);
+        const rightEAR = calculateEAR(lm, [362, 385, 387, 263, 373, 380]);
+        const avgEAR = (leftEAR + rightEAR) / 2.0;
+
+        earVal.innerText = avgEAR.toFixed(3);
+
+        // Blink state machine: Close eyes (< 0.20) then Open (> 0.25)
+        if (avgEAR < 0.20) {
+          isEyeClosed = true;
+        } else if (isEyeClosed && avgEAR > 0.25) {
+          isEyeClosed = false;
+          livenessPassed = true;
+          livenessBadge.innerText = "✓ Liveness Verified (Blink Detected)";
+          livenessBadge.className = "font-bold px-2 py-0.5 rounded text-emerald-400 bg-emerald-950/60 border border-emerald-800/80";
+
+          checkinBtn.disabled = false;
+          checkinBtn.className = "w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 rounded-lg transition duration-200 shadow-md cursor-pointer";
+          checkinBtn.innerText = "Verify & Mark Attendance";
+        }
+      }
+    }
+
+    function showStatus(msg, isSuccess) {
+      statusBox.className = `p-3 rounded-lg text-sm text-center font-medium ${isSuccess ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-rose-950 text-rose-400 border border-rose-800'}`;
+      statusBox.innerText = msg;
+      statusBox.classList.remove('hidden');
+    }
+
+    async function handleCheckIn() {
+      const rollNo = document.getElementById('rollNo').value.trim();
+      if (!rollNo) return showStatus("Please enter your Roll Number.", false);
+      if (!userCoords) return showStatus("Acquiring GPS location. Please allow browser location access.", false);
+      if (!livenessPassed) return showStatus("Please blink to verify live presence.", false);
+
+      const btn = document.getElementById('checkinBtn');
+      btn.innerText = "Verifying Single Face, GPS & QR Token...";
+      btn.disabled = true;
+
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imageBase64 = canvas.toDataURL('image/jpeg', 0.9);
+
+      try {
+        const res = await fetch('/api/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: parseInt(scannedSessionId),
+            roll_no: rollNo,
+            latitude: userCoords.lat,
+            longitude: userCoords.lon,
+            image_base64: imageBase64,
+            qr_token: scannedToken,
+            liveness_verified: true
+          })
+        });
+
+        const data = await res.json();
+        if (res.ok) {
+          showStatus(`✓ ${data.message} (${data.distance_meters}m from class, Match: ${data.match_confidence}%)`, true);
+        } else {
+          let errorText = "Verification failed.";
+          if (typeof data.detail === "string") {
+            errorText = data.detail;
+          } else if (Array.isArray(data.detail) && data.detail.length > 0) {
+            errorText = data.detail.map(err => err.msg || JSON.stringify(err)).join(", ");
+          }
+          showStatus(errorText, false);
+        }
+      } catch (err) {
+        showStatus("Network or server connection error.", false);
+      } finally {
+        btn.innerText = "Verify & Mark Attendance";
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>

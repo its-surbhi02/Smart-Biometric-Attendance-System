@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student Registration - Face ID</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="bg-slate-800 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl">
+    <div class="flex justify-between items-center mb-6">
+      <h1 class="text-xl font-bold text-white">Student Face Registration</h1>
+      <a href="/" class="text-sm text-indigo-400 hover:underline">Go to Check-in</a>
+    </div>
+
+    <div class="space-y-4">
+      <div>
+        <label class="block text-xs uppercase tracking-wider text-slate-400 mb-1">Full Name</label>
+        <input type="text" id="name" placeholder="e.g. Kumari Surbhi" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-indigo-500">
+      </div>
+
+      <div>
+        <label class="block text-xs uppercase tracking-wider text-slate-400 mb-1">Roll Number</label>
+        <input type="text" id="rollNo" placeholder="e.g. 24MCA01" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-indigo-500">
+      </div>
+
+      <div class="relative rounded-xl overflow-hidden bg-black aspect-video border border-slate-700">
+        <video id="video" autoplay playsinline class="w-full h-full object-cover"></video>
+        <canvas id="canvas" class="hidden"></canvas>
+      </div>
+
+      <button id="registerBtn" onclick="handleRegister()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 rounded-lg transition duration-200 shadow-md">
+        Capture & Register
+      </button>
+
+      <div id="statusBox" class="hidden p-3 rounded-lg text-sm text-center font-medium"></div>
+    </div>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const statusBox = document.getElementById('statusBox');
+
+    navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+      .then(stream => { video.srcObject = stream; })
+      .catch(err => showStatus("Camera access denied: " + err.message, false));
+
+    function showStatus(msg, isSuccess) {
+      statusBox.className = `p-3 rounded-lg text-sm text-center font-medium ${isSuccess ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-rose-950 text-rose-400 border border-rose-800'}`;
+      statusBox.innerText = msg;
+      statusBox.classList.remove('hidden');
+    }
+
+    async function handleRegister() {
+      const name = document.getElementById('name').value.trim();
+      const rollNo = document.getElementById('rollNo').value.trim();
+
+      if (!name || !rollNo) {
+        showStatus("Please enter both Name and Roll Number.", false);
+        return;
+      }
+
+      const btn = document.getElementById('registerBtn');
+      btn.innerText = "Extracting Features...";
+      btn.disabled = true;
+
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imageBase64 = canvas.toDataURL('image/jpeg', 0.9);
+
+      try {
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name, roll_no: rollNo, image_base64: imageBase64 })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showStatus(data.message, true);
+        } else {
+          showStatus(data.detail || "Registration failed.", false);
+        }
+      } catch (err) {
+        showStatus("Network or server connection error.", false);
+      } finally {
+        btn.innerText = "Capture & Register";
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>

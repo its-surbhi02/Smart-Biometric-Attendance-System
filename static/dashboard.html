@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Faculty Portal - Smart Attendance</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-6">
+  <div class="max-w-6xl mx-auto space-y-6">
+
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row justify-between md:items-center gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold text-white">Faculty Attendance Console</h1>
+        <p class="text-sm text-slate-400">Scan-to-Open Dynamic QR & Geofenced Face Biometrics</p>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <a href="/api/export-excel" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 shadow-lg transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+          Export Excel (.xlsx)
+        </a>
+        <a href="/register" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white px-4 py-2 rounded-lg text-sm">Register Student</a>
+      </div>
+    </div>
+
+    <!-- Active Class Controls & Rotating QR Screen -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+      
+      <!-- Session Form -->
+      <div class="bg-slate-800 border border-slate-700 p-5 rounded-2xl md:col-span-2 shadow-xl space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="font-bold text-white text-base">Lecture Session Geofence</h2>
+          <span id="activeBadge" class="text-xs px-2.5 py-1 rounded-full font-mono bg-slate-700 text-slate-300">Checking...</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input type="text" id="subCode" placeholder="Subject Code (e.g. MCA-401)" class="bg-slate-900 border border-slate-700 text-sm rounded-lg p-2.5 text-white">
+          <input type="text" id="subName" placeholder="Subject Name (e.g. Cloud Computing)" class="bg-slate-900 border border-slate-700 text-sm rounded-lg p-2.5 text-white">
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button onclick="startSession()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-5 py-2.5 rounded-lg shadow-md transition">
+            Start Session (Use My Location)
+          </button>
+          <button id="closeBtn" onclick="closeSession()" class="hidden bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold px-4 py-2.5 rounded-lg shadow-md transition">
+            End Active Session
+          </button>
+          <span id="coordReadout" class="text-xs text-slate-400 font-mono"></span>
+        </div>
+      </div>
+
+      <!-- Live Rotating QR Code Card (Projector View) -->
+      <div class="bg-slate-800 border border-slate-700 p-5 rounded-2xl shadow-xl flex flex-col items-center justify-between text-center">
+        <div>
+          <span class="text-xs text-indigo-400 uppercase tracking-wider font-semibold">Scan with Phone to Check In</span>
+          <p class="text-[11px] text-slate-400 mb-2">Opens check-in screen automatically</p>
+        </div>
+
+        <div class="bg-white p-3 rounded-xl shadow-inner flex items-center justify-center min-h-[160px] min-w-[160px]">
+          <div id="qrcode"></div>
+        </div>
+
+        <!-- Timer / Progress bar -->
+        <div class="w-full mt-3 space-y-1">
+          <div class="flex justify-between text-[11px] font-mono text-slate-400">
+            <span>Rotates in:</span>
+            <span id="qrTimer" class="text-amber-400 font-bold">30s</span>
+          </div>
+          <div class="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
+            <div id="qrBar" class="bg-amber-400 h-full w-full transition-all duration-1000 ease-linear"></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- 75% Defaulter Table -->
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-xl">
+      <div class="p-4 border-b border-slate-700 bg-slate-800/80 flex justify-between items-center">
+        <h3 class="font-bold text-white text-sm tracking-wide">75% Attendance Compliance (Exam Eligibility)</h3>
+        <span class="text-xs text-slate-400" id="totalSessionsCount">Classes: 0</span>
+      </div>
+      <table class="w-full text-left border-collapse text-sm">
+        <thead class="bg-slate-950 text-slate-400 text-xs uppercase tracking-wider">
+          <tr>
+            <th class="p-3.5">Roll No</th>
+            <th class="p-3.5">Student</th>
+            <th class="p-3.5">Attended</th>
+            <th class="p-3.5">Percentage</th>
+            <th class="p-3.5">Status</th>
+          </tr>
+        </thead>
+        <tbody id="defaulterBody" class="divide-y divide-slate-700">
+          <tr><td colspan="5" class="p-4 text-center text-slate-500">Loading metrics...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Live Present Logs -->
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-xl">
+      <div class="p-4 border-b border-slate-700 bg-slate-800/80">
+        <h3 class="font-bold text-white text-sm tracking-wide">Live Check-in Stream</h3>
+      </div>
+      <table class="w-full text-left border-collapse text-sm">
+        <thead class="bg-slate-950 text-slate-400 text-xs uppercase tracking-wider">
+          <tr>
+            <th class="p-3.5">Subject</th>
+            <th class="p-3.5">Roll No</th>
+            <th class="p-3.5">Student</th>
+            <th class="p-3.5">Timestamp</th>
+            <th class="p-3.5">Distance</th>
+            <th class="p-3.5">Confidence</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody" class="divide-y divide-slate-700">
+          <tr><td colspan="6" class="p-4 text-center text-slate-500">Loading attendance data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+
+  <script>
+    let activeSessionId = null;
+    let qrCodeInstance = null;
+    let currentExpiresIn = 30;
+
+    async function checkActiveSession() {
+      const res = await fetch('/api/sessions/active');
+      const data = await res.json();
+      const badge = document.getElementById('activeBadge');
+      const closeBtn = document.getElementById('closeBtn');
+
+      if (data.active) {
+        activeSessionId = data.session.id;
+        badge.innerText = `● ACTIVE: ${data.session.subject_name}`;
+        badge.className = "text-xs px-2.5 py-1 rounded-full font-mono bg-emerald-950 text-emerald-400 border border-emerald-800";
+        closeBtn.classList.remove('hidden');
+      } else {
+        activeSessionId = null;
+        badge.innerText = "NO ACTIVE SESSION";
+        badge.className = "text-xs px-2.5 py-1 rounded-full font-mono bg-slate-700 text-slate-300";
+        closeBtn.classList.add('hidden');
+      }
+    }
+
+    async function refreshQRCode() {
+      if (!activeSessionId) {
+        document.getElementById('qrcode').innerHTML = '<span class="text-xs text-slate-400">Start session to show QR</span>';
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/sessions/qr-token');
+        if (!res.ok) return;
+        const data = await res.json();
+        
+        currentExpiresIn = data.expires_in;
+
+        // Build full URL for phone scanners
+        const checkinUrl = `${window.location.origin}/?session_id=${data.session_id}&token=${data.token}`;
+
+        const qrContainer = document.getElementById('qrcode');
+        qrContainer.innerHTML = "";
+        qrCodeInstance = new QRCode(qrContainer, {
+          text: checkinUrl,
+          width: 140,
+          height: 140,
+          colorDark: "#0f172a",
+          colorLight: "#ffffff",
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      } catch (e) {
+        console.error("QR Error", e);
+      }
+    }
+
+    setInterval(() => {
+      if (activeSessionId) {
+        currentExpiresIn--;
+        if (currentExpiresIn <= 0) {
+          refreshQRCode();
+        } else {
+          document.getElementById('qrTimer').innerText = `${currentExpiresIn}s`;
+          const pct = (currentExpiresIn / 30) * 100;
+          document.getElementById('qrBar').style.width = `${pct}%`;
+        }
+      }
+    }, 1000);
+
+    function startSession() {
+      const code = document.getElementById('subCode').value.trim();
+      const name = document.getElementById('subName').value.trim();
+      if (!code || !name) {
+        alert("Enter Subject Code and Subject Name.");
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        const payload = {
+          subject_code: code,
+          subject_name: name,
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          radius_meters: 60.0
+        };
+
+        const res = await fetch('/api/sessions/create', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          document.getElementById('coordReadout').innerText = `Locked GPS: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
+          await checkActiveSession();
+          await refreshQRCode();
+          fetchDefaulters();
+        }
+      }, (err) => alert("GPS Permission required: " + err.message), {enableHighAccuracy: true});
+    }
+
+    async function closeSession() {
+      if (!activeSessionId) return;
+      await fetch(`/api/sessions/close/${activeSessionId}`, { method: 'POST' });
+      document.getElementById('qrcode').innerHTML = '<span class="text-xs text-slate-400">Session closed</span>';
+      checkActiveSession();
+    }
+
+    async function fetchDefaulters() {
+      const res = await fetch('/api/analytics/defaulters');
+      const data = await res.json();
+      document.getElementById('totalSessionsCount').innerText = `Total Conducted: ${data.total_sessions}`;
+      const tbody = document.getElementById('defaulterBody');
+
+      if (data.students.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-500">No students registered yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.students.map(s => {
+        const isEligible = s.percentage >= 75.0;
+        return `
+          <tr class="hover:bg-slate-750">
+            <td class="p-3.5 font-mono text-indigo-400 font-medium">${s.roll_no}</td>
+            <td class="p-3.5 text-white font-medium">${s.name}</td>
+            <td class="p-3.5 text-slate-300">${s.classes_attended} / ${s.total_classes}</td>
+            <td class="p-3.5 font-mono font-bold ${isEligible ? 'text-emerald-400' : 'text-rose-400'}">${s.percentage}%</td>
+            <td class="p-3.5">
+              <span class="text-xs px-2.5 py-1 rounded-full border ${isEligible ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-rose-950 text-rose-400 border-rose-800'}">
+                ${isEligible ? 'Eligible' : 'Defaulter (<75%)'}
+              </span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function fetchAttendance() {
+      const res = await fetch('/api/attendance');
+      const data = await res.json();
+      const tbody = document.getElementById('tableBody');
+
+      if (data.records.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-500">No attendance records yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.records.map(row => `
+        <tr class="hover:bg-slate-750">
+          <td class="p-3.5 text-slate-300 font-medium">${row.subject_name || 'N/A'}</td>
+          <td class="p-3.5 font-mono text-indigo-400 font-medium">${row.roll_no}</td>
+          <td class="p-3.5 text-white">${row.name}</td>
+          <td class="p-3.5 text-slate-400 text-xs">${row.timestamp}</td>
+          <td class="p-3.5 font-mono text-xs">${row.distance_meters} m</td>
+          <td class="p-3.5 text-xs text-emerald-400">${(row.similarity_score * 100).toFixed(1)}%</td>
+        </tr>
+      `).join('');
+    }
+
+    checkActiveSession();
+    fetchDefaulters();
+    fetchAttendance();
+    setInterval(fetchAttendance, 4000);
+    setInterval(fetchDefaulters, 8000);
+  </script>
+</body>
+</html>
